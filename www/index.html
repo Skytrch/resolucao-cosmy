@@ -76,9 +76,9 @@ canvas#cv{max-width:100%;max-height:100%;touch-action:none}
 
 <div class="ov" id="sheet"><div class="card">
   <h3>Exportar vídeo</h3>
-  <small>Resolução</small><div class="seg" id="eres"></div>
-  <small>Qualidade</small><div class="seg" id="ebr"></div>
-  <small>Quadros por segundo</small><div class="seg" id="efps"></div>
+  <small>Qualidade</small><div class="seg" id="emode"></div>
+  <div id="einfo" style="color:var(--ac2);font-size:13px;margin:12px 0 0;text-align:left;line-height:1.5"></div>
+  <div id="emanual" style="display:none"><small>Resolução</small><div class="seg" id="eres"></div><small>Bitrate</small><div class="seg" id="ebr"></div><small>Quadros por segundo</small><div class="seg" id="efps"></div></div>
   <div class="seg" style="margin-top:18px"><button id="ecancel">Cancelar</button><button id="ego" class="save" style="padding:10px">Exportar</button></div>
 </div></div>
 <div class="ov" id="busy"><div class="card"><h3 id="bt">Exportando…</h3><div id="bp" style="color:var(--ac2);font-size:22px">0%</div><div id="bar"><div></div></div><small style="text-align:center">Mantenha esta tela aberta até terminar.</small></div></div>
@@ -87,7 +87,7 @@ canvas#cv{max-width:100%;max-height:100%;touch-action:none}
 const $=id=>document.getElementById(id);
 window.addEventListener('error',e=>{try{alert('Erro: '+e.message)}catch(_){}});
 const vid=document.createElement('video');vid.playsInline=true;vid.loop=true;
-const cv=$('cv'),ctx=cv.getContext('2d'),bgc=document.createElement('canvas'),bx=bgc.getContext('2d');
+const cv=$('cv'),ctx=cv.getContext('2d',{alpha:false}),bgc=document.createElement('canvas'),bx=bgc.getContext('2d');
 const S={tab:4,sub:0,adj:[0,0,0,0,0],cur:0,filter:0,fx:0,frame:0,ratio:0,bg:0,zoom:1,px:0,py:0};
 const FILTERS=[['Original',''],['Vívido','saturate(1.45) contrast(1.1)'],['Cinema','contrast(1.2) saturate(.85) sepia(.15)'],['Noturno','hue-rotate(235deg) saturate(1.3) brightness(.9)'],['Roxo','sepia(.55) hue-rotate(240deg) saturate(2)'],['P&B','grayscale(1) contrast(1.1)'],['Quente','sepia(.35) saturate(1.3)'],['Frio','hue-rotate(180deg) saturate(1.1)'],['Retrô','sepia(.5) contrast(.9) brightness(1.05)'],['Neon','saturate(2) contrast(1.15) brightness(1.05)'],['Suave','contrast(.9) brightness(1.08) saturate(1.1)']];
 const FX=['Nenhum','Vinheta','Brilho','Cinema'];
@@ -208,7 +208,7 @@ function goHome(){vid.pause();$('ed').style.display='none';$('home').style.displ
 $('pick').onclick=()=>$('file').click();
 $('file').onchange=e=>{
   const f=e.target.files[0];if(!f)return;
-  const url=URL.createObjectURL(f);vid.src=url;vid.play().catch(()=>{});
+  const url=URL.createObjectURL(f);vid.src=url;srcFps=30;vid.addEventListener('playing',detectFps,{once:true});vid.play().catch(()=>{});
   S.zoom=1;S.px=0;S.py=0;
   $('home').style.display='none';$('ed').style.display='flex';inEditor=true;history.pushState({ed:1},'');
   setIcon();drawOpts();makeThumbs(url);
@@ -217,23 +217,58 @@ $('back').onclick=()=>{if(inEditor)history.back();else goHome()};
 window.addEventListener('popstate',()=>{if(inEditor)goHome()});
 
 // exportação
-const E={res:0,br:16,fps:30};
-function seg(id,opts,key){const el=$(id);el.innerHTML='';opts.forEach(([l,v])=>{const b=document.createElement('button');b.textContent=l;b.className=E[key]===v?'on':'';b.onclick=()=>{E[key]=v;seg(id,opts,key)};el.appendChild(b)})}
-$('save').onclick=()=>{if(!vid.duration)return;
+
+// perfil do celular e detecção do FPS original
+const MEM=navigator.deviceMemory||4,CORES=navigator.hardwareConcurrency||4;
+const TIER=(MEM<=3||CORES<=4)?0:(MEM<=4||CORES<=6)?1:2,TIERN=['fraco','médio','potente'];
+const CAP_RES=[720,1080,1440][TIER],CAP_FPS=[30,60,60][TIER];
+let srcFps=30;
+function detectFps(){
+  if(!vid.requestVideoFrameCallback)return;
+  const ts=[];
+  const f=(now,m)=>{ts.push(m.mediaTime);if(ts.length<30)vid.requestVideoFrameCallback(f);else{
+    const d=[];for(let i=1;i<ts.length;i++){const x=ts[i]-ts[i-1];if(x>0)d.push(x)}d.sort((a,b)=>a-b);
+    const med=d[Math.floor(d.length/2)];
+    if(med){const fps=1/med;srcFps=[24,25,30,48,50,60,90,120].reduce((a,b)=>Math.abs(b-fps)<Math.abs(a-fps)?b:a)}}};
+  vid.requestVideoFrameCallback(f);
+}
+
+// exportação: modos Auto, Alta, Máxima e Manual
+const E={mode:0,res:0,br:16,fps:0};
+function plan(){
+  const vw=vid.videoWidth,vh=vid.videoHeight,srcShort=Math.min(vw,vh);
+  let res,fps,bpp=0;
+  if(E.mode===3){res=E.res;fps=E.fps||Math.min(srcFps,60)}
+  else{const capR=E.mode===2?99999:CAP_RES,capF=E.mode===2?60:CAP_FPS;res=Math.min(srcShort,capR);fps=Math.min(srcFps,capF,60);bpp=[.14,.2,.35][E.mode]}
+  const[W,H]=size(res);
+  let br=bpp?W*H*fps*bpp:E.br*1e6;
+  br=Math.max(2e6,Math.min(br,E.mode===2?50e6:40e6));
+  return{res,fps,br,W,H};
+}
+function seg(id,opts,key){const el=$(id);el.innerHTML='';opts.forEach(([l,v])=>{const b=document.createElement('button');b.textContent=l;b.className=E[key]===v?'on':'';b.onclick=()=>{E[key]=v;refreshSheet()};el.appendChild(b)})}
+function refreshSheet(){
+  seg('emode',[['Auto',0],['Alta',1],['Máxima',2],['Manual',3]],'mode');
   seg('eres',[['Original',0],['720p',720],['1080p',1080],['1440p',1440]],'res');
-  seg('ebr',[['Normal',8],['Alta',16],['Máxima',30]],'br');
-  seg('efps',[['30',30],['60',60]],'fps');$('sheet').style.display='flex'};
+  seg('ebr',[['8',8],['16',16],['30',30],['50',50]],'br');
+  seg('efps',[['Original',0],['30',30],['60',60]],'fps');
+  $('emanual').style.display=E.mode===3?'block':'none';
+  const P=plan(),T=['Recomendado: mantém a resolução e o FPS do vídeo, com bitrate calculado.','Mais bitrate para preservar nitidez e detalhes.','Sem limites de resolução e bitrate. Pode travar em celulares fracos.','Você escolhe tudo.'][E.mode];
+  $('einfo').innerHTML=`${T}<br><b>${P.W}×${P.H} · ${P.fps} fps · ${Math.round(P.br/1e6)} Mbps</b><br><span style="color:var(--mu)">Seu celular: ${TIERN[TIER]} · FPS do vídeo: ${srcFps}</span>`;
+}
+$('save').onclick=()=>{if(!vid.duration)return;refreshSheet();$('sheet').style.display='flex'};
 $('ecancel').onclick=()=>$('sheet').style.display='none';
 $('ego').onclick=()=>{$('sheet').style.display='none';exportVideo()};
 
 function exportVideo(){
+  const P=plan();
   $('busy').style.display='flex';$('bp').textContent='0%';$('bt').textContent='Exportando…';$('bar').firstChild.style.width='0';
-  exporting=true;OUT=E.res;vid.loop=false;vid.pause();vid.currentTime=0;
+  exporting=true;OUT=P.res;vid.loop=false;vid.pause();vid.currentTime=0;
   setTimeout(()=>{
-    const st=cv.captureStream(E.fps);
+    const st=cv.captureStream(P.fps);
     try{vid.captureStream().getAudioTracks().forEach(t=>st.addTrack(t))}catch(_){}
-    const mt=['video/mp4;codecs=avc1.640028,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'].find(m=>MediaRecorder.isTypeSupported(m))||'';
-    const rec=new MediaRecorder(st,{mimeType:mt,videoBitsPerSecond:E.br*1e6,audioBitsPerSecond:192000}),ch=[];
+    const lvl=P.W*P.H>2.2e6?'640033':'640028';
+    const mt=[`video/mp4;codecs=avc1.${lvl},mp4a.40.2`,'video/mp4','video/webm;codecs=h264,opus','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'].find(m=>MediaRecorder.isTypeSupported(m))||'';
+    const rec=new MediaRecorder(st,{mimeType:mt,videoBitsPerSecond:Math.round(P.br),audioBitsPerSecond:192000}),ch=[];
     rec.ondataavailable=e=>e.data.size&&ch.push(e.data);
     const tick=setInterval(()=>{const p=Math.round(vid.currentTime/vid.duration*100);$('bp').textContent=p+'%';$('bar').firstChild.style.width=p+'%'},300);
     rec.onstop=async()=>{
