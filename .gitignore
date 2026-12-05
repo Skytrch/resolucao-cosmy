@@ -1,5 +1,2 @@
-build
-.gradle
-*.iml
-local.properties
-.idea
+node_modules
+android
