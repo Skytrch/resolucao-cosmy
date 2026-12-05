@@ -83,6 +83,7 @@ canvas#cv{max-width:100%;max-height:100%;touch-action:none}
 </div></div>
 <div class="ov" id="busy"><div class="card"><h3 id="bt">Exportando…</h3><div id="bp" style="color:var(--ac2);font-size:22px">0%</div><div id="bar"><div></div></div><small style="text-align:center">Mantenha esta tela aberta até terminar.</small></div></div>
 
+<script src="mp4-muxer.js"></script>
 <script>
 const $=id=>document.getElementById(id);
 window.addEventListener('error',e=>{try{alert('Erro: '+e.message)}catch(_){}});
@@ -96,7 +97,7 @@ const RATIOS=[['Original',0],['1:1',1],['4:5',.8],['9:16',9/16],['16:9',16/9],['
 const BGS=[['Desfoque','blur'],['Roxo','#1a0b2e'],['Preto','#000000'],['Branco','#ffffff'],['Rosa','#be185d'],['Azul','#1e3a8a']];
 const ADJ=['Exposição','Contraste','Saturação','Nitidez','Estrutura'];
 const TABS=[['◎','Filtros'],['✧','Efeitos'],['▢','Moldura'],['▨','Tela'],['☰','Ajustar']];
-let OUT=720,seeking=false,wasPlaying=false,dirty=true,lastT=-1,lastUI=0,exporting=false;
+let OUT=720,seeking=false,wasPlaying=false,dirty=true,lastT=-1,lastUI=0,exporting=false,wcActive=false,srcFile=null;
 
 const ICON={play:'<svg viewBox="0 0 24 24"><path d="M7 4.5v15l13-7.5z"/></svg>',pause:'<svg viewBox="0 0 24 24"><path d="M6 4h4.5v16H6zM13.5 4H18v16h-4.5z"/></svg>'};
 const setIcon=()=>$('pp').innerHTML=vid.paused?ICON.play:ICON.pause;
@@ -117,7 +118,7 @@ function size(R){
   let W,H;if(ar>=1){H=base;W=Math.round(H*ar)}else{W=base;H=Math.round(W/ar)}
   return[W+W%2,H+H%2];
 }
-function render(){
+function draw(){
   const vw=vid.videoWidth,vh=vid.videoHeight;
   if(vw&&(dirty||exporting||vid.currentTime!==lastT)){
     dirty=false;lastT=vid.currentTime;
@@ -141,8 +142,8 @@ function render(){
     if(now-lastUI>150||vid.paused){lastUI=now;const d=vid.duration||0;$('tm').textContent=fmt(vid.currentTime)+'/'+fmt(d);
       if(d){const p=vid.currentTime/d;$('ph').style.left=`calc(${p*100}% - ${p*3}px)`;if(!seeking)$('seek').value=p*1000}}
   }
-  requestAnimationFrame(render);
 }
+function render(){if(!wcActive)draw();requestAnimationFrame(render)}
 const fmt=t=>{t=Math.floor(t||0);return String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0')};
 
 const sk=$('seek');
@@ -200,14 +201,14 @@ function drawOpts(){
   $('tabs').innerHTML='';
   TABS.forEach(([ic,n],i)=>{const b=document.createElement('button');b.className=i===t?'on':'';b.innerHTML=`<i>${ic}</i>${n}`;b.onclick=()=>{S.tab=i;drawOpts();if(i===3)toast()};$('tabs').appendChild(b)});
 }
-function toast(){const t=$('toast');t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',2200)}
+function toast(m){const t=$('toast');t.textContent=m||'Pince para dar zoom';t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',2200)}
 $('sr').oninput=e=>{S.adj[S.cur]=+e.target.value;$('sv').textContent=e.target.value};
 
 let inEditor=false;
 function goHome(){vid.pause();$('ed').style.display='none';$('home').style.display='flex';$('file').value='';inEditor=false}
 $('pick').onclick=()=>$('file').click();
 $('file').onchange=e=>{
-  const f=e.target.files[0];if(!f)return;
+  const f=e.target.files[0];if(!f)return;srcFile=f;
   const url=URL.createObjectURL(f);vid.src=url;srcFps=30;vid.addEventListener('playing',detectFps,{once:true});vid.play().catch(()=>{});
   S.zoom=1;S.px=0;S.py=0;
   $('home').style.display='none';$('ed').style.display='flex';inEditor=true;history.pushState({ed:1},'');
@@ -221,7 +222,7 @@ window.addEventListener('popstate',()=>{if(inEditor)goHome()});
 // perfil do celular e detecção do FPS original
 const MEM=navigator.deviceMemory||4,CORES=navigator.hardwareConcurrency||4;
 const TIER=(MEM<=3||CORES<=4)?0:(MEM<=4||CORES<=6)?1:2,TIERN=['fraco','médio','potente'];
-const CAP_RES=[720,1080,1440][TIER],CAP_FPS=[30,60,60][TIER];
+const CAP_RES=[1080,1440,2160][TIER],CAP_FPS=[30,60,60][TIER];
 let srcFps=30;
 function detectFps(){
   if(!vid.requestVideoFrameCallback)return;
@@ -239,7 +240,7 @@ function plan(){
   const vw=vid.videoWidth,vh=vid.videoHeight,srcShort=Math.min(vw,vh);
   let res,fps,bpp=0;
   if(E.mode===3){res=E.res;fps=E.fps||Math.min(srcFps,60)}
-  else{const capR=E.mode===2?99999:CAP_RES,capF=E.mode===2?60:CAP_FPS;res=Math.min(srcShort,capR);fps=Math.min(srcFps,capF,60);bpp=[.14,.2,.35][E.mode]}
+  else{const capR=E.mode===2?99999:CAP_RES,capF=E.mode===2?60:CAP_FPS;res=Math.min(srcShort,capR);fps=Math.min(srcFps,capF,60);bpp=[.17,.24,.35][E.mode]}
   const[W,H]=size(res);
   let br=bpp?W*H*fps*bpp:E.br*1e6;
   br=Math.max(2e6,Math.min(br,E.mode===2?50e6:40e6));
@@ -255,11 +256,11 @@ function refreshSheet(){
   const P=plan(),T=['Recomendado: mantém a resolução e o FPS do vídeo, com bitrate calculado.','Mais bitrate para preservar nitidez e detalhes.','Sem limites de resolução e bitrate. Pode travar em celulares fracos.','Você escolhe tudo.'][E.mode];
   $('einfo').innerHTML=`${T}<br><b>${P.W}×${P.H} · ${P.fps} fps · ${Math.round(P.br/1e6)} Mbps</b><br><span style="color:var(--mu)">Seu celular: ${TIERN[TIER]} · FPS do vídeo: ${srcFps}</span>`;
 }
-$('save').onclick=()=>{if(!vid.duration)return;refreshSheet();$('sheet').style.display='flex'};
+$('save').onclick=()=>{if(!vid.duration||exporting)return;exportVideo()};
 $('ecancel').onclick=()=>$('sheet').style.display='none';
 $('ego').onclick=()=>{$('sheet').style.display='none';exportVideo()};
 
-function exportVideo(){
+function exportMR(){
   const P=plan();
   $('busy').style.display='flex';$('bp').textContent='0%';$('bt').textContent='Exportando…';$('bar').firstChild.style.width='0';
   exporting=true;OUT=P.res;vid.loop=false;vid.pause();vid.currentTime=0;
@@ -282,9 +283,120 @@ function exportVideo(){
     rec.start(1000);vid.play();
   },400);
 }
+
+// ---------- exportação por quadros (WebCodecs, codificador H.264 do celular) ----------
+async function encAudio(muxer,abuf,acfg){
+  let err=null;
+  const aenc=new AudioEncoder({output:(c,m)=>muxer.addAudioChunk(c,m),error:e=>{err=e}});
+  aenc.configure(acfg.k);
+  const c0=abuf.getChannelData(0),c1=abuf.numberOfChannels>1?abuf.getChannelData(1):c0,SR=48000,CH=4096;
+  for(let o=0;o<abuf.length;o+=CH){
+    const len=Math.min(CH,abuf.length-o),data=new Float32Array(len*2);
+    data.set(c0.subarray(o,o+len),0);data.set(c1.subarray(o,o+len),len);
+    const ad=new AudioData({format:'f32-planar',sampleRate:SR,numberOfFrames:len,numberOfChannels:2,timestamp:Math.round(o/SR*1e6),data});
+    aenc.encode(ad);ad.close();
+    if(aenc.encodeQueueSize>30)await new Promise(r=>setTimeout(r,4));
+    if(err)throw err;
+  }
+  await aenc.flush();aenc.close();
+}
+async function wcPass(P,cfg,abuf,acfg,rate,prog){
+  const target=new Mp4Muxer.ArrayBufferTarget();
+  const opt={target,video:{codec:'avc',width:P.W,height:P.H,frameRate:P.fps},fastStart:'in-memory',firstTimestampBehavior:'offset'};
+  if(acfg)opt.audio={codec:acfg.name,numberOfChannels:2,sampleRate:48000};
+  const muxer=new Mp4Muxer.Muxer(opt);
+  let verr=null;
+  const venc=new VideoEncoder({output:(c,m)=>muxer.addVideoChunk(c,m),error:e=>{verr=e}});
+  venc.configure(cfg);
+  exporting=true;wcActive=true;OUT=P.res;
+  vid.loop=false;vid.muted=true;vid.pause();
+  if(vid.currentTime>0){vid.currentTime=0;await once(vid,'seeked')}
+  let n=0,dropped=0,lastP=-1,lastTs=0,done=false;const key=Math.max(1,Math.round(P.fps*2));
+  draw();{const f0=new VideoFrame(cv,{timestamp:0});venc.encode(f0,{keyFrame:true});f0.close();n++}
+  vid.playbackRate=rate;
+  await new Promise((resolve,reject)=>{
+    const cb=async(now,m)=>{
+      if(done)return;
+      try{
+        if(lastP>=0&&m.presentedFrames-lastP>1)dropped+=m.presentedFrames-lastP-1;
+        lastP=m.presentedFrames;
+        const ts=Math.round(m.mediaTime*1e6);
+        if(ts>lastTs){draw();const f=new VideoFrame(cv,{timestamp:ts});venc.encode(f,{keyFrame:n%key===0});f.close();n++;lastTs=ts}
+        prog(m.mediaTime/vid.duration);
+        if(verr)throw verr;
+        if(venc.encodeQueueSize>6){vid.pause();while(venc.encodeQueueSize>2&&!verr)await new Promise(r=>setTimeout(r,8));await vid.play()}
+        vid.requestVideoFrameCallback(cb);
+      }catch(e){done=true;reject(e)}
+    };
+    vid.addEventListener('ended',()=>{done=true;resolve()},{once:true});
+    vid.requestVideoFrameCallback(cb);vid.play().catch(reject);
+  });
+  await venc.flush();venc.close();
+  if(abuf&&acfg){try{await encAudio(muxer,abuf,acfg)}catch(e){console.warn('áudio',e)}}
+  muxer.finalize();
+  return{buf:target.buffer,dropped,n};
+}
+async function exportWC(P){
+  const W=P.W,H=P.H,fps=P.fps;
+  const lv=W*H>2.2e6?['avc1.640033']:(W*H*fps>6.2e7?['avc1.64002A','avc1.640033']:['avc1.640028','avc1.64002A','avc1.640033']);
+  let cfg=null;
+  for(const hw of ['prefer-hardware','no-preference']){
+    for(const c of lv){
+      const k={codec:c,width:W,height:H,bitrate:Math.round(P.br),framerate:fps,hardwareAcceleration:hw,avc:{format:'avc'}};
+      try{const s=await VideoEncoder.isConfigSupported(k);if(s.supported){cfg=k;break}}catch(_){}
+    }
+    if(cfg)break;
+  }
+  if(!cfg)throw new Error('sem codificador de vídeo');
+  let abuf=null,acfg=null;
+  if(window.AudioEncoder&&window.AudioData&&srcFile){
+    try{
+      abuf=await new OfflineAudioContext(2,1,48000).decodeAudioData(await srcFile.arrayBuffer());
+      for(const[codec,name]of[['mp4a.40.2','aac'],['opus','opus']]){
+        const k={codec,sampleRate:48000,numberOfChannels:2,bitrate:160000};
+        const s=await AudioEncoder.isConfigSupported(k);if(s.supported){acfg={k,name};break}
+      }
+    }catch(_){abuf=null}
+    if(!acfg)abuf=null;
+  }
+  let rate=[0.4,0.6,0.8][TIER],res;
+  for(let a=0;a<3;a++){
+    res=await wcPass(P,cfg,abuf,acfg,rate,p=>{const q=Math.round(p*100);$('bp').textContent=q+'%';$('bar').firstChild.style.width=q+'%'});
+    if(res.dropped<=Math.max(2,res.n*.005)||a===2)break;
+    rate*=.5;$('bt').textContent='Ajustando para ficar fluido…';
+  }
+  return res;
+}
+function finishExport(keepBusy){
+  exporting=false;wcActive=false;dirty=true;OUT=720;vid.muted=false;vid.playbackRate=1;vid.loop=true;vid.play().catch(()=>{});
+  if(!keepBusy)$('busy').style.display='none';
+}
+async function exportVideo(){
+  const P=plan();
+  $('busy').style.display='flex';$('bp').textContent='0%';$('bt').textContent='Exportando…';$('bar').firstChild.style.width='0';
+  if(window.VideoEncoder&&window.VideoFrame&&window.Mp4Muxer&&vid.requestVideoFrameCallback){
+    try{
+      const r=await exportWC(P);
+      $('bt').textContent='Salvando…';
+      await deliver(new Blob([r.buf],{type:'video/mp4'}),'cosmy-'+Date.now()+'.mp4');
+      finishExport();return;
+    }catch(e){console.error(e);finishExport(true)}
+  }
+  exportMR();
+}
 async function deliver(blob,name){
-  const C=window.Capacitor;
-  if(C&&C.isNativePlatform&&C.isNativePlatform()){
+  const C=window.Capacitor,native=C&&C.isNativePlatform&&C.isNativePlatform();
+  if(native&&C.Plugins.GallerySaver){
+    try{
+      const G=C.Plugins.GallerySaver,CHK=3*1024*1024;await G.begin({name});
+      for(let o=0;o<blob.size;o+=CHK){
+        const b64=await new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result.split(',')[1]);r.onerror=rej;r.readAsDataURL(blob.slice(o,o+CHK))});
+        await G.write({data:b64});
+      }
+      await G.finish();toast('Salvo na galeria (Movies/ResolucaoCosmy)');return;
+    }catch(e){console.warn('galeria',e)}
+  }
+  if(native){
     const FS=C.Plugins.Filesystem,CH=3*1024*1024;let uri;
     for(let o=0,i=0;o<blob.size;o+=CH,i++){
       const b64=await new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result.split(',')[1]);r.onerror=rej;r.readAsDataURL(blob.slice(o,o+CH))});
