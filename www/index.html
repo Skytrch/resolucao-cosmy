@@ -65,7 +65,7 @@ canvas#cv{max-width:100%;max-height:100%;touch-action:none}
 </div>
 
 <div id="ed">
-  <div class="top"><button class="round" id="back">‹</button><button class="save" id="save">SALVAR</button></div>
+  <div class="top"><button class="round" id="back">‹</button><div style="display:flex;gap:8px"><button class="round" id="gear" aria-label="Opções de exportação">⚙</button><button class="save" id="save">SALVAR</button></div></div>
   <div id="stage"><canvas id="cv"></canvas><div id="toast">Pince para dar zoom</div></div>
   <div class="tl"><button id="pp" aria-label="Pausar ou tocar"></button>
     <div class="strip"><div id="thumbs"></div><div id="ph"></div><input type="range" id="seek" min="0" max="1000" value="0"></div>
@@ -78,7 +78,8 @@ canvas#cv{max-width:100%;max-height:100%;touch-action:none}
   <h3>Exportar vídeo</h3>
   <small>Qualidade</small><div class="seg" id="emode"></div>
   <div id="einfo" style="color:var(--ac2);font-size:13px;margin:12px 0 0;text-align:left;line-height:1.5"></div>
-  <div id="emanual" style="display:none"><small>Resolução</small><div class="seg" id="eres"></div><small>Bitrate</small><div class="seg" id="ebr"></div><small>Quadros por segundo</small><div class="seg" id="efps"></div></div>
+  <small>Quadros por segundo</small><div class="seg" id="efps"></div>
+  <div id="emanual" style="display:none"><small>Resolução</small><div class="seg" id="eres"></div><small>Bitrate (Mbps)</small><div class="seg" id="ebr"></div></div>
   <div class="seg" style="margin-top:18px"><button id="ecancel">Cancelar</button><button id="ego" class="save" style="padding:10px">Exportar</button></div>
 </div></div>
 <div class="ov" id="busy"><div class="card"><h3 id="bt">Exportando…</h3><div id="bp" style="color:var(--ac2);font-size:22px">0%</div><div id="bar"><div></div></div><small style="text-align:center">Mantenha esta tela aberta até terminar.</small></div></div>
@@ -97,24 +98,26 @@ const RATIOS=[['Original',0],['1:1',1],['4:5',.8],['9:16',9/16],['16:9',16/9],['
 const BGS=[['Desfoque','blur'],['Roxo','#1a0b2e'],['Preto','#000000'],['Branco','#ffffff'],['Rosa','#be185d'],['Azul','#1e3a8a']];
 const ADJ=['Exposição','Contraste','Saturação','Nitidez','Estrutura'];
 const TABS=[['◎','Filtros'],['✧','Efeitos'],['▢','Moldura'],['▨','Tela'],['☰','Ajustar']];
-let OUT=720,seeking=false,wasPlaying=false,dirty=true,lastT=-1,lastUI=0,exporting=false,wcActive=false,srcFile=null;
+let OUT=0,seeking=false,wasPlaying=false,dirty=true,lastT=-1,lastUI=0,exporting=false,wcActive=false,srcFile=null;
 
 const ICON={play:'<svg viewBox="0 0 24 24"><path d="M7 4.5v15l13-7.5z"/></svg>',pause:'<svg viewBox="0 0 24 24"><path d="M6 4h4.5v16H6zM13.5 4H18v16h-4.5z"/></svg>'};
 const setIcon=()=>$('pp').innerHTML=vid.paused?ICON.play:ICON.pause;
 vid.addEventListener('play',setIcon);vid.addEventListener('pause',setIcon);
 $('pp').onclick=()=>{vid.paused?vid.play().catch(()=>{}):vid.pause()};
 
+const cur=(v,m)=>Math.sign(v)*Math.pow(Math.abs(v)/100,1.5)*m;
 function filt(){
-  const a=S.adj,k=Math.max(0,(a[3]+a[4]*.6)/100),p=[];
+  const a=S.adj,p=[];
   if(FILTERS[S.filter][1])p.push(FILTERS[S.filter][1]);
-  if(a[0])p.push(`brightness(${1+a[0]/170})`);
-  if(a[1])p.push(`contrast(${1+a[1]/170})`);
-  if(a[2])p.push(`saturate(${1+a[2]/100})`);
+  if(a[0])p.push(`brightness(${1+cur(a[0],.35)})`);
+  if(a[1])p.push(`contrast(${1+cur(a[1],.4)})`);
+  if(a[2])p.push(`saturate(${1+cur(a[2],.6)})`);
+  const k=(a[3]>0?.9*Math.pow(a[3]/100,1.6):0)+(a[4]>0?.5*Math.pow(a[4]/100,1.6):0);
   if(k>0){$('km').setAttribute('kernelMatrix',`0 ${-k} 0 ${-k} ${1+4*k} ${-k} 0 ${-k} 0`);p.push('url(#sh)')}
   return p.length?p.join(' '):'none';
 }
 function size(R){
-  const vw=vid.videoWidth,vh=vid.videoHeight,ar=RATIOS[S.ratio][1]||vw/vh,base=R||Math.min(vw,vh);
+  const vw=vid.videoWidth,vh=vid.videoHeight,ar=RATIOS[S.ratio][1]||vw/vh,base=R||Math.min(vw,vh,1080);
   let W,H;if(ar>=1){H=base;W=Math.round(H*ar)}else{W=base;H=Math.round(W/ar)}
   return[W+W%2,H+H%2];
 }
@@ -238,25 +241,26 @@ function detectFps(){
 const E={mode:0,res:0,br:16,fps:0};
 function plan(){
   const vw=vid.videoWidth,vh=vid.videoHeight,srcShort=Math.min(vw,vh);
-  let res,fps,bpp=0;
-  if(E.mode===3){res=E.res;fps=E.fps||Math.min(srcFps,60)}
-  else{const capR=E.mode===2?99999:CAP_RES,capF=E.mode===2?60:CAP_FPS;res=Math.min(srcShort,capR);fps=Math.min(srcFps,capF,60);bpp=[.17,.24,.35][E.mode]}
+  const fps=E.fps||Math.min(srcFps,120);
+  let res=srcShort,bpp=0;
+  if(E.mode===3)res=E.res||srcShort;else bpp=[.25,.35,.5][E.mode];
   const[W,H]=size(res);
-  let br=bpp?W*H*fps*bpp:E.br*1e6;
-  br=Math.max(2e6,Math.min(br,E.mode===2?50e6:40e6));
+  let br=bpp?W*H*30*bpp*Math.pow(fps/30,.75):E.br*1e6;
+  br=Math.max(4e6,Math.min(br,E.mode===2?100e6:80e6));
   return{res,fps,br,W,H};
 }
 function seg(id,opts,key){const el=$(id);el.innerHTML='';opts.forEach(([l,v])=>{const b=document.createElement('button');b.textContent=l;b.className=E[key]===v?'on':'';b.onclick=()=>{E[key]=v;refreshSheet()};el.appendChild(b)})}
 function refreshSheet(){
   seg('emode',[['Auto',0],['Alta',1],['Máxima',2],['Manual',3]],'mode');
   seg('eres',[['Original',0],['720p',720],['1080p',1080],['1440p',1440]],'res');
-  seg('ebr',[['8',8],['16',16],['30',30],['50',50]],'br');
-  seg('efps',[['Original',0],['30',30],['60',60]],'fps');
+  seg('ebr',[['8',8],['16',16],['30',30],['50',50],['80',80]],'br');
+  seg('efps',[['Original',0],['30',30],['60',60],['120',120]],'fps');
   $('emanual').style.display=E.mode===3?'block':'none';
-  const P=plan(),T=['Recomendado: mantém a resolução e o FPS do vídeo, com bitrate calculado.','Mais bitrate para preservar nitidez e detalhes.','Sem limites de resolução e bitrate. Pode travar em celulares fracos.','Você escolhe tudo.'][E.mode];
-  $('einfo').innerHTML=`${T}<br><b>${P.W}×${P.H} · ${P.fps} fps · ${Math.round(P.br/1e6)} Mbps</b><br><span style="color:var(--mu)">Seu celular: ${TIERN[TIER]} · FPS do vídeo: ${srcFps}</span>`;
+  const P=plan(),T=['Mantém a resolução e o FPS do vídeo, com bitrate calculado.','Mais bitrate para preservar nitidez e detalhes.','Bitrate máximo. Arquivos bem maiores.','Você escolhe resolução e bitrate.'][E.mode];
+  $('einfo').innerHTML=`${T}<br><b>${P.W}×${P.H} · ${P.fps} fps · ${Math.round(P.br/1e6)} Mbps</b><br><span style="color:var(--mu)">FPS do vídeo original: ${srcFps}. Acima disso os quadros são repetidos.</span>`;
 }
 $('save').onclick=()=>{if(!vid.duration||exporting)return;exportVideo()};
+$('gear').onclick=()=>{refreshSheet();$('sheet').style.display='flex'};
 $('ecancel').onclick=()=>$('sheet').style.display='none';
 $('ego').onclick=()=>{$('sheet').style.display='none';exportVideo()};
 
@@ -275,7 +279,7 @@ function exportMR(){
     rec.onstop=async()=>{
       clearInterval(tick);
       const type=(mt||'video/webm').split(';')[0],name='cosmy-'+Date.now()+'.'+(type.includes('mp4')?'mp4':'webm');
-      exporting=false;dirty=true;OUT=720;vid.loop=true;vid.play().catch(()=>{});$('bt').textContent='Salvando…';
+      exporting=false;dirty=true;OUT=0;vid.loop=true;vid.play().catch(()=>{});$('bt').textContent='Salvando…';
       try{await deliver(new Blob(ch,{type}),name)}catch(err){alert('Não foi possível salvar: '+(err&&err.message||err))}
       $('busy').style.display='none';
     };
@@ -306,13 +310,14 @@ async function wcPass(P,cfg,abuf,acfg,rate,prog){
   if(acfg)opt.audio={codec:acfg.name,numberOfChannels:2,sampleRate:48000};
   const muxer=new Mp4Muxer.Muxer(opt);
   let verr=null;
-  const venc=new VideoEncoder({output:(c,m)=>muxer.addVideoChunk(c,m),error:e=>{verr=e}});
+  const venc=new VideoEncoder({output:(c,m)=>{try{muxer.addVideoChunk(c,m)}catch(e){verr=e}},error:e=>{verr=e}});
   venc.configure(cfg);
   exporting=true;wcActive=true;OUT=P.res;
   vid.loop=false;vid.muted=true;vid.pause();
   if(vid.currentTime>0){vid.currentTime=0;await once(vid,'seeked')}
-  let n=0,dropped=0,lastP=-1,lastTs=0,done=false;const key=Math.max(1,Math.round(P.fps*2));
-  draw();{const f0=new VideoFrame(cv,{timestamp:0});venc.encode(f0,{keyFrame:true});f0.close();n++}
+  let n=0,dropped=0,lastP=-1,lastTs=0,tick=0,done=false;const key=Math.max(1,Math.round(P.fps*2)),step=1e6/P.fps;
+  const emit=upTo=>{while(tick*step<upTo){const f=new VideoFrame(cv,{timestamp:Math.round(tick*step),duration:Math.round(step)});venc.encode(f,{keyFrame:n%key===0});f.close();n++;tick++}};
+  draw();
   vid.playbackRate=rate;
   await new Promise((resolve,reject)=>{
     const cb=async(now,m)=>{
@@ -321,16 +326,18 @@ async function wcPass(P,cfg,abuf,acfg,rate,prog){
         if(lastP>=0&&m.presentedFrames-lastP>1)dropped+=m.presentedFrames-lastP-1;
         lastP=m.presentedFrames;
         const ts=Math.round(m.mediaTime*1e6);
-        if(ts>lastTs){draw();const f=new VideoFrame(cv,{timestamp:ts});venc.encode(f,{keyFrame:n%key===0});f.close();n++;lastTs=ts}
+        if(ts>lastTs){emit(ts-step*.5);draw();lastTs=ts}
         prog(m.mediaTime/vid.duration);
         if(verr)throw verr;
-        if(venc.encodeQueueSize>6){vid.pause();while(venc.encodeQueueSize>2&&!verr)await new Promise(r=>setTimeout(r,8));await vid.play()}
+        if(venc.encodeQueueSize>8){vid.pause();while(venc.encodeQueueSize>3&&!verr)await new Promise(r=>setTimeout(r,8));await vid.play()}
         vid.requestVideoFrameCallback(cb);
       }catch(e){done=true;reject(e)}
     };
     vid.addEventListener('ended',()=>{done=true;resolve()},{once:true});
     vid.requestVideoFrameCallback(cb);vid.play().catch(reject);
   });
+  if(verr)throw verr;
+  emit(vid.duration*1e6);
   await venc.flush();venc.close();
   if(abuf&&acfg){try{await encAudio(muxer,abuf,acfg)}catch(e){console.warn('áudio',e)}}
   muxer.finalize();
@@ -368,7 +375,7 @@ async function exportWC(P){
   return res;
 }
 function finishExport(keepBusy){
-  exporting=false;wcActive=false;dirty=true;OUT=720;vid.muted=false;vid.playbackRate=1;vid.loop=true;vid.play().catch(()=>{});
+  exporting=false;wcActive=false;dirty=true;OUT=0;vid.muted=false;vid.playbackRate=1;vid.loop=true;vid.play().catch(()=>{});
   if(!keepBusy)$('busy').style.display='none';
 }
 async function exportVideo(){
@@ -380,7 +387,7 @@ async function exportVideo(){
       $('bt').textContent='Salvando…';
       await deliver(new Blob([r.buf],{type:'video/mp4'}),'cosmy-'+Date.now()+'.mp4');
       finishExport();return;
-    }catch(e){console.error(e);finishExport(true)}
+    }catch(e){console.error(e);finishExport(true);try{alert('Exportação por quadros falhou: '+(e&&e.message||e)+'\nVou usar o modo comum.')}catch(_){}}
   }
   exportMR();
 }
