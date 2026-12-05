@@ -10,6 +10,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.PickVisualMediaRequest
@@ -20,6 +21,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -35,15 +38,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.Effect
-import androidx.media3.effect.GlEffect
-import androidx.media3.effect.GlShaderProgram
+import androidx.media3.common.GlEffect
+import androidx.media3.common.GlShaderProgram
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
@@ -204,14 +210,38 @@ class CosmyProgram(useHdr: Boolean, private val sharp: Float, private val struct
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val crashFile = File(filesDir, "crash.txt")
+        Thread.setDefaultUncaughtExceptionHandler { _, e ->
+            try { crashFile.writeText(e.stackTraceToString()) } catch (_: Throwable) {}
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = VIOLET, background = BG, surface = PANEL)) {
                 var uri by remember { mutableStateOf<Uri?>(null) }
+                var crash by remember { mutableStateOf(if (crashFile.exists()) crashFile.readText() else null) }
                 val u = uri
                 if (u == null) Home { uri = it } else Editor(u) { uri = null }
+                crash?.let { ReportDialog(it) { crashFile.delete(); crash = null } }
             }
         }
     }
+}
+
+@Composable
+fun ReportDialog(text: String, onClose: () -> Unit) {
+    val clip = LocalClipboardManager.current
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Relatório de erro") },
+        text = {
+            Text(
+                text.take(2500), fontSize = 10.sp, fontFamily = FontFamily.Monospace,
+                modifier = Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())
+            )
+        },
+        confirmButton = { TextButton(onClick = { clip.setText(AnnotatedString(text)); onClose() }) { Text("Copiar e fechar") } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Fechar") } }
+    )
 }
 
 @Composable
@@ -291,6 +321,8 @@ fun Editor(uri: Uri, onBack: () -> Unit) {
     var exporting by remember { mutableStateOf(false) }
     var prog by remember { mutableIntStateOf(0) }
     var tr by remember { mutableStateOf<Transformer?>(null) }
+    var report by remember { mutableStateOf<String?>(null) }
+    BackHandler { onBack() }
 
     DisposableEffect(player) {
         val l = object : Player.Listener {
@@ -306,12 +338,22 @@ fun Editor(uri: Uri, onBack: () -> Unit) {
         }
     }
     LaunchedEffect(s.filter, s.fx, s.ratio, s.zoom, s.px, s.py, s.adj.toList()) {
-        player.setVideoEffects(buildEffects(s, null))
-        if (!player.playWhenReady) player.seekTo(player.currentPosition)
+        delay(200)
+        try {
+            val p = player.currentPosition
+            player.setVideoEffects(buildEffects(s, null))
+            player.setMediaItem(MediaItem.fromUri(uri), p)
+            player.prepare()
+        } catch (e: Throwable) { report = e.stackTraceToString() }
+    }
+
+    fun restorePlayer() {
+        try { player.setMediaItem(MediaItem.fromUri(uri), 0L); player.prepare() } catch (_: Throwable) {}
     }
 
     fun doExport() {
         player.playWhenReady = false
+        player.stop()
         exporting = true; prog = 0
         val out = File(ctx.cacheDir, "cosmy_${System.currentTimeMillis()}.mp4")
         val item = EditedMediaItem.Builder(MediaItem.fromUri(uri))
@@ -325,17 +367,19 @@ fun Editor(uri: Uri, onBack: () -> Unit) {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                     scope.launch {
                         withContext(Dispatchers.IO) { saveToGallery(ctx, out) }
-                        exporting = false; tr = null
+                        exporting = false; tr = null; restorePlayer()
                         Toast.makeText(ctx, "Vídeo salvo em Movies/ResolucaoCosmy", Toast.LENGTH_LONG).show()
                     }
                 }
                 override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
-                    exporting = false; tr = null
-                    Toast.makeText(ctx, "Erro ao exportar: ${exportException.message}", Toast.LENGTH_LONG).show()
+                    exporting = false; tr = null; restorePlayer()
+                    report = exportException.stackTraceToString()
                 }
             }).build()
         tr = t
-        t.start(item, out.absolutePath)
+        try { t.start(item, out.absolutePath) } catch (e: Throwable) {
+            exporting = false; tr = null; restorePlayer(); report = e.stackTraceToString()
+        }
         scope.launch {
             val h = ProgressHolder()
             while (tr != null) {
@@ -435,8 +479,9 @@ fun Editor(uri: Uri, onBack: () -> Unit) {
         onDismissRequest = {},
         title = { Text("Exportando… $prog%") },
         text = { LinearProgressIndicator(progress = { prog / 100f }, modifier = Modifier.fillMaxWidth()) },
-        confirmButton = { TextButton(onClick = { tr?.cancel(); tr = null; exporting = false }) { Text("Cancelar") } }
+        confirmButton = { TextButton(onClick = { tr?.cancel(); tr = null; exporting = false; restorePlayer() }) { Text("Cancelar") } }
     )
+    report?.let { ReportDialog(it) { report = null } }
 }
 
 fun fmt(ms: Long): String {
