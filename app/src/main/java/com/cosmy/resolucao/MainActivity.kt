@@ -212,7 +212,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val crashFile = File(filesDir, "crash.txt")
         Thread.setDefaultUncaughtExceptionHandler { _, e ->
-            try { crashFile.writeText(e.stackTraceToString()) } catch (_: Throwable) {}
+            try { crashFile.writeText(e.stackTraceToString()) } catch (ex: Throwable) {}
             android.os.Process.killProcess(android.os.Process.myPid())
         }
         setContent {
@@ -348,7 +348,7 @@ fun Editor(uri: Uri, onBack: () -> Unit) {
     }
 
     fun restorePlayer() {
-        try { player.setMediaItem(MediaItem.fromUri(uri), 0L); player.prepare() } catch (_: Throwable) {}
+        try { player.setMediaItem(MediaItem.fromUri(uri), 0L); player.prepare() } catch (ex: Throwable) {}
     }
 
     fun doExport() {
