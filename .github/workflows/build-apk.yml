@@ -21,6 +21,11 @@ jobs:
         run: |
           ls node_modules/mp4-muxer/build
           cp node_modules/mp4-muxer/build/mp4-muxer.js www/mp4-muxer.js
+      - name: Biblioteca de leitura MP4 (modo turbo)
+        continue-on-error: true
+        run: |
+          ls node_modules/mp4box/dist
+          cp node_modules/mp4box/dist/mp4box.all.min.js www/mp4box.all.min.js || cp node_modules/mp4box/dist/mp4box.all.js www/mp4box.all.min.js
       - run: npx cap add android
       - name: Plugin nativo da galeria
         run: |
@@ -30,13 +35,7 @@ jobs:
       - run: npx cap sync android
       - name: Ícone do app
         continue-on-error: true
-        run: |
-          for d in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
-            n=${d%%:*}; s=${d##*:}
-            for f in ic_launcher ic_launcher_round ic_launcher_foreground; do
-              convert www/img/avatar.jpg -resize ${s}x${s}^ -gravity center -extent ${s}x${s} android/app/src/main/res/mipmap-$n/$f.png
-            done
-          done
+        run: cp -r native/icons/* android/app/src/main/res/
       - run: cd android && chmod +x gradlew && ./gradlew assembleDebug
       - uses: actions/upload-artifact@v4
         with:
