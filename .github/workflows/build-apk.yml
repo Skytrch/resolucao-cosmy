@@ -21,21 +21,31 @@ jobs:
         run: |
           ls node_modules/mp4-muxer/build
           cp node_modules/mp4-muxer/build/mp4-muxer.js www/mp4-muxer.js
-      - name: Biblioteca de leitura MP4 (modo turbo)
-        continue-on-error: true
-        run: |
-          ls node_modules/mp4box/dist
-          cp node_modules/mp4box/dist/mp4box.all.min.js www/mp4box.all.min.js || cp node_modules/mp4box/dist/mp4box.all.js www/mp4box.all.min.js
       - run: npx cap add android
       - name: Plugin nativo da galeria
         run: |
           D=android/app/src/main/java/com/cosmy/resolucao
           mkdir -p $D
-          cp native/GallerySaverPlugin.java native/MainActivity.java $D/
+          cp native/*.java $D/
+          sed -i 's/compileSdkVersion = 34/compileSdkVersion = 35/; s/targetSdkVersion = 34/targetSdkVersion = 35/' android/variables.gradle
+          echo "android.suppressUnsupportedCompileSdk=35" >> android/gradle.properties
+          cat >> android/app/build.gradle <<'EOF'
+          dependencies {
+              implementation "androidx.media3:media3-common:1.5.1"
+              implementation "androidx.media3:media3-effect:1.5.1"
+              implementation "androidx.media3:media3-transformer:1.5.1"
+          }
+          EOF
       - run: npx cap sync android
       - name: Ícone do app
         continue-on-error: true
-        run: cp -r native/icons/* android/app/src/main/res/
+        run: |
+          for d in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
+            n=${d%%:*}; s=${d##*:}
+            for f in ic_launcher ic_launcher_round ic_launcher_foreground; do
+              convert www/img/avatar.jpg -resize ${s}x${s}^ -gravity center -extent ${s}x${s} android/app/src/main/res/mipmap-$n/$f.png
+            done
+          done
       - run: cd android && chmod +x gradlew && ./gradlew assembleDebug
       - uses: actions/upload-artifact@v4
         with:
